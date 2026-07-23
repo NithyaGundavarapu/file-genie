@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import os
 
+import truststore
+
+truststore.inject_into_ssl()  # use the OS trust store — some networks/antivirus break the bundled CA list
+
 import streamlit as st
 from anthropic import Anthropic
 from dotenv import load_dotenv

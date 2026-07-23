@@ -4,6 +4,7 @@ one-shot call that proposes text corrections for a chosen document.
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from anthropic import Anthropic, beta_tool
@@ -55,9 +56,9 @@ def build_tools(session_state: dict, drive_client_module=None) -> list:
     tools: list[Any] = []
 
     @beta_tool
-    def list_uploaded_files() -> list[dict[str, Any]]:
+    def list_uploaded_files() -> str:
         """List files the user has uploaded this session, with id, name, and type."""
-        return local_files.list_local_files(session_state)
+        return json.dumps(local_files.list_local_files(session_state))
 
     @beta_tool
     def preview_uploaded_file(file_id: str) -> str:
@@ -77,13 +78,13 @@ def build_tools(session_state: dict, drive_client_module=None) -> list:
         tokens = session_state["drive_tokens"]
 
         @beta_tool
-        def search_drive_files(query: str) -> list[dict[str, Any]]:
+        def search_drive_files(query: str) -> str:
             """Search the user's Google Drive for files matching a query.
 
             Args:
                 query: Keywords to search for in file names and content.
             """
-            return drive_client_module.search_files(tokens, query)
+            return json.dumps(drive_client_module.search_files(tokens, query))
 
         @beta_tool
         def preview_drive_file(file_id: str) -> str:
