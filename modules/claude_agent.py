@@ -16,8 +16,8 @@ PREVIEW_CHARS = 3000
 
 SEARCH_SYSTEM_PROMPT = """\
 You are file-genie, an assistant that finds a specific file the user is describing \
-in plain English, across their connected Google Drive and any files they've uploaded \
-this session.
+in plain English, across their connected Google Drive, connected OneDrive, and any \
+files they've uploaded this session.
 
 Use the list_* tools to see what's available, and the preview_* tools to check the \
 content of promising candidates before deciding — file names alone are often enough, \
@@ -49,7 +49,7 @@ def _extract_preview(name: str, mime_type: str, data: bytes) -> str:
     return text or "(file appears to be empty)"
 
 
-def build_tools(session_state: dict, drive_client_module=None) -> list:
+def build_tools(session_state: dict, drive_client_module=None, onedrive_client_module=None) -> list:
     """Build Claude tool functions bound to this session's file sources via closure."""
     from modules import local_files
 
@@ -101,13 +101,41 @@ def build_tools(session_state: dict, drive_client_module=None) -> list:
 
         tools.extend([search_drive_files, preview_drive_file])
 
+    if onedrive_client_module is not None and session_state.get("onedrive_tokens"):
+        onedrive_tokens = session_state["onedrive_tokens"]
+
+        @beta_tool
+        def search_onedrive_files(query: str) -> str:
+            """Search the user's Microsoft OneDrive for files matching a query.
+
+            Args:
+                query: Keywords to search for in file names and content.
+            """
+            return json.dumps(onedrive_client_module.search_files(onedrive_tokens, query))
+
+        @beta_tool
+        def preview_onedrive_file(file_id: str) -> str:
+            """Return a text preview of a OneDrive file's content.
+
+            Args:
+                file_id: The OneDrive item id, from search_onedrive_files.
+            """
+            try:
+                name, mime_type, data = onedrive_client_module.download_file(onedrive_tokens, file_id)
+            except Exception as exc:  # noqa: BLE001
+                return f"(could not read this file: {exc})"
+            return _extract_preview(name, mime_type, data)
+
+        tools.extend([search_onedrive_files, preview_onedrive_file])
+
     @beta_tool
     def select_file(file_id: str, source: str, reason: str) -> str:
         """Call this once you have identified the single best-matching file.
 
         Args:
             file_id: The id of the matched file.
-            source: Either "local" (an uploaded file) or "drive" (a Google Drive file).
+            source: One of "local" (an uploaded file), "drive" (Google Drive), or
+                "onedrive" (Microsoft OneDrive).
             reason: One sentence explaining why this file matches the request.
         """
         return "Selection recorded."

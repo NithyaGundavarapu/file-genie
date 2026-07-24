@@ -26,6 +26,19 @@ def _resolve_selected_doc(selection: dict) -> dict | None:
             "source": "drive",
             "is_google_doc": is_google_doc,
         }
+    if selection["source"] == "onedrive":
+        onedrive_client = st.session_state.get("onedrive_client_module")
+        tokens = st.session_state.get("onedrive_tokens")
+        if onedrive_client is None or tokens is None:
+            return None
+        name, mime_type, data = onedrive_client.download_file(tokens, selection["file_id"])
+        return {
+            "id": selection["file_id"],
+            "name": name,
+            "mime_type": mime_type,
+            "data": data,
+            "source": "onedrive",
+        }
     return None
 
 
@@ -43,8 +56,9 @@ def render_search(client) -> None:
 
     uploaded = local_files.list_local_files(st.session_state)
     drive_connected = bool(st.session_state.get("drive_tokens"))
-    if not uploaded and not drive_connected:
-        st.info("Upload files or connect Google Drive from the sidebar to start searching.")
+    onedrive_connected = bool(st.session_state.get("onedrive_tokens"))
+    if not uploaded and not drive_connected and not onedrive_connected:
+        st.info("Upload files or connect a cloud drive from the sidebar to start searching.")
         return
 
     query = st.text_input(
@@ -56,7 +70,12 @@ def render_search(client) -> None:
 
     if go and query.strip():
         drive_module = st.session_state.get("drive_client_module") if drive_connected else None
-        tools = claude_agent.build_tools(st.session_state, drive_client_module=drive_module)
+        onedrive_module = (
+            st.session_state.get("onedrive_client_module") if onedrive_connected else None
+        )
+        tools = claude_agent.build_tools(
+            st.session_state, drive_client_module=drive_module, onedrive_client_module=onedrive_module
+        )
 
         with st.spinner("Searching your files..."):
             selection, message = claude_agent.run_file_search(client, tools, query)
@@ -84,11 +103,12 @@ def _render_result(client) -> None:
         st.error("Found a match, but couldn't open it. It may no longer be available.")
         return
 
+    source_labels = {"drive": "Google Drive", "onedrive": "OneDrive", "local": "Uploaded file"}
     st.markdown(
         f"""
         <div class="result-card">
             <div class="fname">{doc['name']}</div>
-            <div class="fmeta">{'Google Drive' if doc['source'] == 'drive' else 'Uploaded file'}</div>
+            <div class="fmeta">{source_labels.get(doc['source'], 'Uploaded file')}</div>
             <div class="freason">{selection.get('reason', '')}</div>
         </div>
         """,

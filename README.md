@@ -1,14 +1,14 @@
 # file-genie
 
-An AI assistant that finds the exact file you're describing — across Google Drive and files you upload — and offers to proofread and correct it. Built with Streamlit and the Claude API, designed to run as a hosted website rather than something you run locally.
+An AI assistant that finds the exact file you're describing — across Google Drive, Microsoft OneDrive, and files you upload — and offers to proofread and correct it. Built with Streamlit and the Claude API, designed to run as a hosted website rather than something you run locally.
 
 ## What it does
 
 Type what you're looking for in plain English ("the internship report PDF", "my cloud computing slides") and file-genie:
 
-1. Searches your connected Google Drive and/or files you've uploaded this session, using Claude with real tool-use (it actively lists and previews candidates rather than a hand-written keyword match)
+1. Searches your connected Google Drive, OneDrive, and/or files you've uploaded this session, using Claude with real tool-use (it actively lists and previews candidates rather than a hand-written keyword match)
 2. Shows you the matching file with a one-line explanation of why it matched, and lets you download it
-3. Can proofread it and propose corrections (spelling, grammar, clarity), which you can edit before saving
+3. Can proofread it and propose corrections (spelling, grammar, clarity), which you can edit before saving — and for Google Docs or OneDrive `.docx` files, save the correction straight back in place
 
 ## Architecture
 
@@ -17,6 +17,7 @@ flowchart LR
     U[Browser] --> A[Streamlit app]
     A --> C[Claude API - tool-use agent]
     C --> D[Google Drive / Docs API]
+    C --> O[Microsoft OneDrive - Graph API]
     C --> L[Uploaded files, this session]
     A --> DL[Corrected file download]
 ```
@@ -26,12 +27,12 @@ flowchart LR
 - **Local files are opt-in per visit, not silent background access.** A hosted website cannot browse your computer's filesystem on its own — you upload the files/folder you want searched each session (open the folder, select all, upload). The AI still does all the finding from there; you never browse them yourself.
 - **PDF corrections produce a new Word document**, not an in-place edit of the original PDF — PDF internal layout can't be reliably reconstructed.
 - **Rich formatting (bold, headings, styles) isn't guaranteed to survive** a correction round-trip on Google Docs or `.docx` files in this version — the corrected copy is laid out as a new document.
-- **Google sign-in doesn't persist across browser sessions** — you reconnect Drive each new visit.
+- **Sign-in doesn't persist across browser sessions** — you reconnect Google Drive and/or OneDrive each new visit.
 - Streamlit Community Cloud's free tier sleeps after inactivity; the first visit after a while needs a manual "wake up" click before the app boots.
 
 ## Setup
 
-This has three account-level pieces. Do them in this order — the Google Cloud step needs the Streamlit Cloud app's URL, so Streamlit Cloud comes first.
+This has up to four account-level pieces. Do them in this order — both cloud-drive steps need the Streamlit Cloud app's URL, so Streamlit Cloud comes first.
 
 ### 1) Anthropic API key
 
@@ -62,6 +63,24 @@ Get one at [console.anthropic.com](https://console.anthropic.com) (billed per us
    ```
 6. Reboot the app from Streamlit Cloud's app menu so it picks up the new secrets.
 
+### 4) Microsoft OneDrive integration (optional)
+
+Independent of Google Drive — set up whichever you use, or both.
+
+1. In the [Azure Portal](https://portal.azure.com), go to **Azure Active Directory → App registrations → New registration**.
+2. Name it anything (e.g. `file-genie`). Under **Supported account types**, choose **Accounts in any organizational directory and personal Microsoft accounts** (so personal OneDrive accounts work, not just work/school ones).
+3. Under **Redirect URI**, choose platform **Web** and paste your Streamlit app's URL from step 2, exactly.
+4. After creation, copy the **Application (client) ID** from the Overview page.
+5. Go to **Certificates & secrets → New client secret**, create one, and copy its **Value** immediately (shown only once).
+6. Go to **API permissions → Add a permission → Microsoft Graph → Delegated permissions**, and add `Files.ReadWrite`. Personal Microsoft accounts don't need admin consent for this scope.
+7. Back in Streamlit Cloud's **Settings → Secrets**, add:
+   ```toml
+   MICROSOFT_CLIENT_ID = "your-application-client-id"
+   MICROSOFT_CLIENT_SECRET = "your-client-secret-value"
+   MICROSOFT_REDIRECT_URI = "https://your-app-name.streamlit.app"
+   ```
+8. Reboot the app.
+
 ## Local development
 
 ```bash
@@ -84,11 +103,13 @@ Tests cover the Streamlit-independent modules (document editors, local file stor
 ## Project structure
 
 ```
-app.py                      # entrypoint: page config, theme, OAuth callback, routing
+app.py                      # entrypoint: page config, theme, dual-provider OAuth callback, routing
 modules/
   auth_google.py            # Google OAuth 2.0 web flow
   drive_client.py           # Drive v3 + Docs v1 API wrapper
-  local_files.py            # session-uploaded files, wrapped into the same shape as Drive files
+  auth_microsoft.py         # Microsoft OAuth 2.0 web flow (via msal)
+  onedrive_client.py        # OneDrive wrapper via the Microsoft Graph API
+  local_files.py            # session-uploaded files, wrapped into the same shape as Drive/OneDrive files
   claude_agent.py           # Claude tool-use search loop + one-shot correction call
   editors/                  # per-format read/write helpers (docx, text, pdf)
   ui/                       # theme CSS + search/correction views

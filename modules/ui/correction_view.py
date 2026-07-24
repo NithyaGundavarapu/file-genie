@@ -78,3 +78,14 @@ def render_correction(client, doc: dict) -> None:
             tokens = st.session_state.get("drive_tokens")
             drive_client.write_google_doc(tokens, doc["id"], corrected_text)
             st.success("Saved. Your Google Doc has been updated.")
+
+    if doc.get("source") == "onedrive" and _is_docx(doc):
+        st.caption(
+            "This came from OneDrive — you can also overwrite it in place there "
+            "(this replaces its content and loses rich formatting)."
+        )
+        if st.button("Save directly to this OneDrive file", key=f"save_onedrive::{doc['id']}"):
+            onedrive_client = st.session_state.get("onedrive_client_module")
+            tokens = st.session_state.get("onedrive_tokens")
+            onedrive_client.upload_file_content(tokens, doc["id"], output_bytes)
+            st.success("Saved. Your OneDrive file has been updated.")
