@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import streamlit as st
 
-from modules import claude_agent, local_files
+from modules import claude_agent, local_files, local_open
 from modules.ui import correction_view
+
+SOURCE_LABELS = {"drive": "Google Drive", "onedrive": "OneDrive", "local": "Uploaded file"}
+MAX_CANDIDATES_SHOWN = 12
 
 
 def _resolve_selected_doc(selection: dict) -> dict | None:
@@ -61,19 +64,20 @@ def render_search(client) -> None:
         st.info("Upload files or connect a cloud drive from the sidebar to start searching.")
         return
 
-    query = st.text_input(
-        "What are you looking for?",
-        placeholder="e.g. the internship report PDF, or my cloud computing slides",
-        label_visibility="collapsed",
-    )
-    go = st.button("Find it", type="primary")
+    with st.form(key="search_form", clear_on_submit=False):
+        query = st.text_input(
+            "What are you looking for?",
+            placeholder="e.g. the internship report PDF, or my cloud computing slides",
+            label_visibility="collapsed",
+        )
+        go = st.form_submit_button("Find it", type="primary")
 
     if go and query.strip():
         drive_module = st.session_state.get("drive_client_module") if drive_connected else None
         onedrive_module = (
             st.session_state.get("onedrive_client_module") if onedrive_connected else None
         )
-        tools = claude_agent.build_tools(
+        tools, candidates = claude_agent.build_tools(
             st.session_state, drive_client_module=drive_module, onedrive_client_module=onedrive_module
         )
 
@@ -82,6 +86,7 @@ def render_search(client) -> None:
 
         st.session_state["search_selection"] = selection
         st.session_state["search_message"] = message
+        st.session_state["search_candidates"] = candidates
         st.session_state.pop("correction_doc", None)
         st.session_state.pop("correction_text", None)
 
@@ -92,10 +97,26 @@ def render_search(client) -> None:
 def _render_result(client) -> None:
     selection = st.session_state.get("search_selection")
     message = st.session_state.get("search_message", "")
+    candidates: dict = st.session_state.get("search_candidates") or {}
 
     if selection is None:
         if message:
             st.warning(message)
+        if candidates:
+            items = list(candidates.items())
+            shown, remaining = items[:MAX_CANDIDATES_SHOWN], items[MAX_CANDIDATES_SHOWN:]
+            st.markdown("##### Or pick one directly:")
+            for key, candidate in shown:
+                label = f"📄 {candidate['name']} — {SOURCE_LABELS.get(candidate['source'], candidate['source'])}"
+                if st.button(label, key=f"pick::{key}"):
+                    st.session_state["search_selection"] = {
+                        "file_id": candidate["id"],
+                        "source": candidate["source"],
+                        "reason": "Selected directly from the search results.",
+                    }
+                    st.rerun()
+            if remaining:
+                st.caption(f"+{len(remaining)} more — try a more specific search to narrow it down.")
         return
 
     doc = _resolve_selected_doc(selection)
@@ -103,24 +124,31 @@ def _render_result(client) -> None:
         st.error("Found a match, but couldn't open it. It may no longer be available.")
         return
 
-    source_labels = {"drive": "Google Drive", "onedrive": "OneDrive", "local": "Uploaded file"}
     st.markdown(
         f"""
         <div class="result-card">
             <div class="fname">{doc['name']}</div>
-            <div class="fmeta">{source_labels.get(doc['source'], 'Uploaded file')}</div>
+            <div class="fmeta">{SOURCE_LABELS.get(doc['source'], 'Uploaded file')}</div>
             <div class="freason">{selection.get('reason', '')}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    st.download_button(
-        "Download this file",
-        data=doc["data"],
-        file_name=doc["name"],
-        mime=doc.get("mime_type") or "application/octet-stream",
-    )
+    col_open, col_download = st.columns(2)
+    with col_open:
+        if st.button("Open", key=f"open::{doc['id']}", type="primary"):
+            try:
+                local_open.open_bytes_locally(doc["name"], doc["data"])
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Couldn't open it automatically: {exc}")
+    with col_download:
+        st.download_button(
+            "Download this file",
+            data=doc["data"],
+            file_name=doc["name"],
+            mime=doc.get("mime_type") or "application/octet-stream",
+        )
 
     if st.button("Help me fix this document"):
         st.session_state["correction_doc"] = doc

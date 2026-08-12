@@ -36,17 +36,19 @@ def get_secret(name: str) -> str | None:
 def handle_oauth_callback() -> None:
     """Complete whichever provider's OAuth exchange in one script run, before anything renders.
 
-    Google and Microsoft both redirect back to this same app URL with ?code=&state=,
-    so the pending state (stored per-provider at connect time) is what tells us which
-    provider's flow this is.
+    Google and Microsoft both redirect back to this same app URL with ?code=&state=. The
+    consent page often opens in a new browser tab, which gets its own Streamlit session —
+    so the provider can't be recovered from session_state on the way back. Instead each
+    provider's state value is generated with a "google:" / "microsoft:" prefix up front,
+    and that prefix (not a session_state lookup) is what routes the callback.
     """
     params = st.query_params
     code = params.get("code")
-    state = params.get("state")
+    state = params.get("state") or ""
     if not code:
         return
 
-    if state and state == st.session_state.get("oauth_state_google"):
+    if state.startswith("google:"):
         client_id = get_secret("GOOGLE_CLIENT_ID")
         client_secret = get_secret("GOOGLE_CLIENT_SECRET")
         redirect_uri = get_secret("GOOGLE_REDIRECT_URI")
@@ -55,7 +57,8 @@ def handle_oauth_callback() -> None:
             st.session_state["drive_tokens"] = tokens
         except Exception as exc:  # noqa: BLE001
             st.error(f"Google sign-in failed: {exc}")
-    elif state and state == st.session_state.get("oauth_state_microsoft"):
+        st.session_state.pop("oauth_url_google", None)
+    elif state.startswith("microsoft:"):
         client_id = get_secret("MICROSOFT_CLIENT_ID")
         client_secret = get_secret("MICROSOFT_CLIENT_SECRET")
         redirect_uri = get_secret("MICROSOFT_REDIRECT_URI") or get_secret("GOOGLE_REDIRECT_URI")
@@ -64,6 +67,7 @@ def handle_oauth_callback() -> None:
             st.session_state["onedrive_tokens"] = tokens
         except Exception as exc:  # noqa: BLE001
             st.error(f"Microsoft sign-in failed: {exc}")
+        st.session_state.pop("oauth_url_microsoft", None)
     else:
         st.error("Sign-in could not be verified. Please try connecting again.")
 
@@ -98,16 +102,20 @@ def render_sidebar() -> None:
         if not (g_client_id and g_client_secret and g_redirect_uri):
             st.caption("Not configured yet — see the README for setup steps.")
         elif st.session_state.get("drive_tokens"):
+            st.session_state["drive_tokens"] = auth_google.refresh_if_needed(
+                st.session_state["drive_tokens"], g_client_id, g_client_secret
+            )
             st.success("Connected")
-            if st.button("Disconnect", key="disconnect_drive"):
+            if st.button("Sign out", key="disconnect_drive"):
                 st.session_state.pop("drive_tokens", None)
                 st.rerun()
         else:
-            auth_url, state = auth_google.build_authorization_url(
-                g_client_id, g_client_secret, g_redirect_uri
-            )
-            st.session_state["oauth_state_google"] = state
-            st.link_button("Connect Google Drive", auth_url)
+            if "oauth_url_google" not in st.session_state:
+                auth_url, _state = auth_google.build_authorization_url(
+                    g_client_id, g_client_secret, g_redirect_uri
+                )
+                st.session_state["oauth_url_google"] = auth_url
+            st.link_button("Connect Google Drive", st.session_state["oauth_url_google"])
 
         st.markdown("---")
         st.markdown("#### OneDrive")
@@ -119,17 +127,21 @@ def render_sidebar() -> None:
         if not (m_client_id and m_client_secret and m_redirect_uri):
             st.caption("Not configured yet — see the README for setup steps.")
         elif st.session_state.get("onedrive_tokens"):
+            st.session_state["onedrive_tokens"] = auth_microsoft.refresh_if_needed(
+                st.session_state["onedrive_tokens"], m_client_id, m_client_secret
+            )
             st.success("Connected")
-            if st.button("Disconnect", key="disconnect_onedrive"):
+            if st.button("Sign out", key="disconnect_onedrive"):
                 st.session_state.pop("onedrive_tokens", None)
                 st.rerun()
         else:
-            state = secrets_module.token_urlsafe(24)
-            auth_url = auth_microsoft.build_authorization_url(
-                m_client_id, m_client_secret, m_redirect_uri, state
-            )
-            st.session_state["oauth_state_microsoft"] = state
-            st.link_button("Connect OneDrive", auth_url)
+            if "oauth_url_microsoft" not in st.session_state:
+                state = f"microsoft:{secrets_module.token_urlsafe(20)}"
+                auth_url = auth_microsoft.build_authorization_url(
+                    m_client_id, m_client_secret, m_redirect_uri, state
+                )
+                st.session_state["oauth_url_microsoft"] = auth_url
+            st.link_button("Connect OneDrive", st.session_state["oauth_url_microsoft"])
 
 
 def main() -> None:

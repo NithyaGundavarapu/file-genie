@@ -19,14 +19,17 @@ You are file-genie, an assistant that finds a specific file the user is describi
 in plain English, across their connected Google Drive, connected OneDrive, and any \
 files they've uploaded this session.
 
-Use the list_* tools to see what's available, and the preview_* tools to check the \
-content of promising candidates before deciding — file names alone are often enough, \
-but check content when the name is ambiguous or generic.
+Search efficiently: call each search_*/list_* tool at most once or twice per source \
+with a well-chosen query, rather than issuing many broad or repeated searches — every \
+extra search or preview call adds real latency the user is waiting on, and sweeps in \
+irrelevant results that don't match what they described. Only preview a small number \
+(2-4) of the most promising candidates, not every result.
 
 Once you're confident which single file the user means, call select_file exactly \
 once with its id, source, and a one-sentence reason. If several files could match \
 and you can't tell which one, or nothing matches at all, do not call select_file — \
-instead explain what you found and ask a short clarifying question."""
+instead explain what you found (name only the few most likely candidates, not the \
+full list) and ask a short clarifying question."""
 
 
 def _extract_preview(name: str, mime_type: str, data: bytes) -> str:
@@ -49,16 +52,34 @@ def _extract_preview(name: str, mime_type: str, data: bytes) -> str:
     return text or "(file appears to be empty)"
 
 
-def build_tools(session_state: dict, drive_client_module=None, onedrive_client_module=None) -> list:
-    """Build Claude tool functions bound to this session's file sources via closure."""
+def build_tools(
+    session_state: dict, drive_client_module=None, onedrive_client_module=None
+) -> tuple[list, dict[str, dict[str, Any]]]:
+    """Build Claude tool functions bound to this session's file sources via closure.
+
+    Returns (tools, candidates) — candidates is filled in as a side effect of the list_*/
+    search_* tools running, keyed by "source:id", so the caller can offer every file Claude
+    saw as a manual pick even if it never called select_file.
+    """
     from modules import local_files
 
     tools: list[Any] = []
+    candidates: dict[str, dict[str, Any]] = {}
+
+    def _record(source: str, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            candidates[f"{source}:{item['id']}"] = {
+                "id": item["id"],
+                "name": item["name"],
+                "source": source,
+            }
 
     @beta_tool
     def list_uploaded_files() -> str:
         """List files the user has uploaded this session, with id, name, and type."""
-        return json.dumps(local_files.list_local_files(session_state))
+        files = local_files.list_local_files(session_state)
+        _record("local", files)
+        return json.dumps(files)
 
     @beta_tool
     def preview_uploaded_file(file_id: str) -> str:
@@ -84,7 +105,9 @@ def build_tools(session_state: dict, drive_client_module=None, onedrive_client_m
             Args:
                 query: Keywords to search for in file names and content.
             """
-            return json.dumps(drive_client_module.search_files(tokens, query))
+            files = drive_client_module.search_files(tokens, query)
+            _record("drive", files)
+            return json.dumps(files)
 
         @beta_tool
         def preview_drive_file(file_id: str) -> str:
@@ -111,7 +134,9 @@ def build_tools(session_state: dict, drive_client_module=None, onedrive_client_m
             Args:
                 query: Keywords to search for in file names and content.
             """
-            return json.dumps(onedrive_client_module.search_files(onedrive_tokens, query))
+            files = onedrive_client_module.search_files(onedrive_tokens, query)
+            _record("onedrive", files)
+            return json.dumps(files)
 
         @beta_tool
         def preview_onedrive_file(file_id: str) -> str:
@@ -141,7 +166,7 @@ def build_tools(session_state: dict, drive_client_module=None, onedrive_client_m
         return "Selection recorded."
 
     tools.append(select_file)
-    return tools
+    return tools, candidates
 
 
 def run_file_search(client: Anthropic, tools: list, query: str) -> tuple[dict[str, Any] | None, str]:

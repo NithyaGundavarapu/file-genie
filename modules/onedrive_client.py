@@ -19,7 +19,7 @@ def search_files(tokens: dict[str, Any], query: str) -> list[dict[str, Any]]:
         resp = client.get(
             url,
             headers=_headers(tokens),
-            params={"$select": "id,name,file,lastModifiedDateTime"},
+            params={"$select": "id,name,file,lastModifiedDateTime", "$top": 15},
         )
         resp.raise_for_status()
     items = resp.json().get("value", [])

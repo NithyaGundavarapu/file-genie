@@ -1,6 +1,7 @@
 """Google OAuth 2.0 web flow — no Streamlit imports, session_state only via caller."""
 from __future__ import annotations
 
+import secrets as secrets_module
 from typing import Any
 
 from google_auth_oauthlib.flow import Flow
@@ -29,10 +30,12 @@ def _flow(client_id: str, client_secret: str, redirect_uri: str) -> Flow:
 def build_authorization_url(client_id: str, client_secret: str, redirect_uri: str) -> tuple[str, str]:
     """Returns (authorization_url, state). Store state in session_state and verify on return."""
     flow = _flow(client_id, client_secret, redirect_uri)
+    state = f"google:{secrets_module.token_urlsafe(20)}"
     auth_url, state = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
         prompt="consent",
+        state=state,
     )
     return auth_url, state
 

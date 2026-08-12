@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from modules import claude_agent
+from modules import claude_agent, local_open
 from modules.editors import docx_editor, text_editor
 
 
@@ -61,12 +61,21 @@ def render_correction(client, doc: dict) -> None:
         output_bytes = text_editor.write_text(corrected_text)
         mime = "text/plain"
 
-    st.download_button(
-        "Download corrected file",
-        data=output_bytes,
-        file_name=_corrected_filename(doc),
-        mime=mime,
-    )
+    corrected_filename = _corrected_filename(doc)
+    col_open, col_download = st.columns(2)
+    with col_open:
+        if st.button("Open corrected file", key=f"open_corrected::{doc['id']}", type="primary"):
+            try:
+                local_open.open_bytes_locally(corrected_filename, output_bytes)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Couldn't open it automatically: {exc}")
+    with col_download:
+        st.download_button(
+            "Download corrected file",
+            data=output_bytes,
+            file_name=corrected_filename,
+            mime=mime,
+        )
 
     if doc.get("source") == "drive" and doc.get("is_google_doc"):
         st.caption(
